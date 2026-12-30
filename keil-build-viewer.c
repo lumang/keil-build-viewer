@@ -29,9 +29,11 @@
  * This file is keil-build-viewer.
  *
  * Author:        Dino Haw <347341799@qq.com>
- * Version:       v1.6
+ * Version:       v1.7
  * Change Logs:
  * Version  Date         Author     Notes
+ * v1.7     2026-12-30   local      1. 解析 Load Region 的 Base/Size/Max/COMPRESSED
+ *                                  2. 编译后显示 LR_IROM1 实际 Flash 加载占用
  * v1.0     2023-11-10   Dino       the first version
  * v1.1     2023-11-11   Dino       1. 适配 RAM 和 ROM 的解析
  * v1.2     2023-11-11   Dino       1. 适配 keil4 的 map 文件
@@ -54,6 +56,22 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "keil-build-viewer.h"
+
+/* mingw 8.1 默认不提供 Annex K 的 strnlen_s */
+#if defined(__GNUC__) && !defined(__clang__)
+size_t strnlen_s(const char *str, size_t strsz)
+{
+    size_t len = 0;
+
+    if (str == NULL) {
+        return 0;
+    }
+    while ((len < strsz) && (str[len] != '\0')) {
+        len++;
+    }
+    return len;
+}
+#endif
 
 
 /* Private variables ---------------------------------------------------------*/
@@ -489,7 +507,9 @@ int main(int argc, char *argv[])
          l_region != NULL; 
          l_region = l_region->next)
     {
-        log_save(_log_file, "[load region] %s\n", l_region->name);
+        log_save(_log_file, "[load region] %s, 0x%08X, size 0x%08X, max 0x%08X, rom 0x%08X, compressed %d\n",
+                 l_region->name, l_region->base_addr, l_region->size, l_region->max_size,
+                 load_region_rom_used(l_region), l_region->is_compressed);
         for (struct exec_region *e_region = l_region->exec_region; 
              e_region != NULL; 
              e_region = e_region->next)
@@ -633,7 +653,18 @@ int main(int argc, char *argv[])
              old_load_region != NULL; 
              old_load_region = old_load_region->next)
         {
-            log_save(_log_file, "[load region] %s\n", old_load_region->name);
+            log_save(_log_file, "[load region] %s, 0x%08X, size 0x%08X, max 0x%08X, rom 0x%08X, compressed %d\n",
+                     old_load_region->name, old_load_region->base_addr, old_load_region->size, old_load_region->max_size,
+                     load_region_rom_used(old_load_region), old_load_region->is_compressed);
+            for (struct load_region *new_load_region = load_region_head;
+                 new_load_region != NULL;
+                 new_load_region = new_load_region->next)
+            {
+                if (strcmp(new_load_region->name, old_load_region->name) == 0
+                &&  old_load_region->max_size != 0) {
+                    new_load_region->old_load_region = old_load_region;
+                }
+            }
             for (struct exec_region *old_exec_region = old_load_region->exec_region; 
                  old_exec_region != NULL; 
                  old_exec_region = old_exec_region->next)
@@ -713,6 +744,10 @@ int main(int argc, char *argv[])
          l_region != NULL; 
          l_region = l_region->next)
     {
+        size_t load_len = strnlen_s(l_region->name, 32);
+        if (load_len > max_region_name) {
+            max_region_name = load_len;
+        }
         for (struct exec_region *e_region = l_region->exec_region; 
              e_region != NULL; 
              e_region = e_region->next)
@@ -764,6 +799,7 @@ int main(int argc, char *argv[])
          l_region = l_region->next)
     {
         log_print(_log_file, "%s\n", l_region->name);
+        load_region_print(l_region, max_region_name, is_has_record);
         if (print_mode == MEMORY_PRINT_MODE_1)
         {
             memory_mode1_print(l_region->exec_region, MEMORY_TYPE_RAM,     false, max_region_name, is_has_record);
@@ -828,9 +864,21 @@ int main(int argc, char *argv[])
          l_region != NULL; 
          l_region = l_region->next)
     {
-        snprintf(_line_text, sizeof(_line_text),
-                 "\t%s %s \n\n",
-                 STR_LOAD_REGION, l_region->name);
+        if (l_region->is_compressed)
+        {
+            snprintf(_line_text, sizeof(_line_text),
+                     "\t%s %s (%s0x%08X, %s0x%08X, %s0x%08X, COMPRESSED[0x%08X])\n\n",
+                     STR_LOAD_REGION, l_region->name, STR_EXECUTE_BASE, l_region->base_addr,
+                     STR_REGION_USED_SIZE, l_region->size, STR_REGION_MAX_SIZE, l_region->max_size,
+                     l_region->compressed_size);
+        }
+        else
+        {
+            snprintf(_line_text, sizeof(_line_text),
+                     "\t%s %s (%s0x%08X, %s0x%08X, %s0x%08X)\n\n",
+                     STR_LOAD_REGION, l_region->name, STR_EXECUTE_BASE, l_region->base_addr,
+                     STR_REGION_USED_SIZE, l_region->size, STR_REGION_MAX_SIZE, l_region->max_size);
+        }
         fputs(_line_text, p_file);
 
         for (struct exec_region *e_region = l_region->exec_region; 
@@ -1154,6 +1202,7 @@ int uvprojx_file_process(const char *file_path,
                 }
                 break;
             case 3:
+            {
                 bool is_get_first    = false;
                 char *str_p1         = NULL;
                 char *str_p2         = NULL;
@@ -1246,6 +1295,7 @@ int uvprojx_file_process(const char *file_path,
                     }
                 }
                 break;
+            }
             case 4:
                 str = strstr(_line_text, LABEL_OUTPUT_DIRECTORY);
                 if (str)
@@ -1813,10 +1863,29 @@ int region_info_process(FILE *p_file,
         {
             str_p1 += strlen(STR_LOAD_REGION) + 1;
             str_p2  = strstr(str_p1, " ");
-            *str_p2 = '\0';
-            strncpy_s(name, sizeof(name), str_p1, strnlen_s(str_p1, sizeof(name)));
-
-            l_region = load_region_create(region_head, name);
+            if (str_p2 == NULL)
+            {
+                size_t name_len = strnlen_s(str_p1, sizeof(name));
+                while (name_len > 0
+                &&    (str_p1[name_len - 1] == '\r'
+                ||     str_p1[name_len - 1] == '\n'
+                ||     str_p1[name_len - 1] == ' '))
+                {
+                    name_len--;
+                }
+                str_p1[name_len] = '\0';
+                strncpy_s(name, sizeof(name), str_p1, strnlen_s(str_p1, sizeof(name)));
+                l_region = load_region_create(region_head, name);
+            }
+            else
+            {
+                *str_p2 = '\0';
+                strncpy_s(name, sizeof(name), str_p1, strnlen_s(str_p1, sizeof(name)));
+                l_region = load_region_create(region_head, name);
+                if (l_region != NULL) {
+                    load_region_parse_map_info(l_region, str_p2 + 1);
+                }
+            }
             is_has_load_region = true;
         }
         else if (is_has_load_region)
@@ -1913,6 +1982,84 @@ int region_info_process(FILE *p_file,
     }
 
     return -5;
+}
+
+
+/**
+ * @brief  从 map / record 的 Load Region 行中解析 Base、Size、Max、COMPRESSED
+ * @param  l_region: load region
+ * @param  info:     Load Region 名称之后的文本
+ * @retval None
+ */
+void load_region_parse_map_info(struct load_region *l_region, const char *info)
+{
+    char *line = NULL;
+    char *str_p1 = NULL;
+    char *str_p2 = NULL;
+    char *end_ptr = NULL;
+
+    if (l_region == NULL || info == NULL || info[0] == '\0') {
+        return;
+    }
+
+    line = strdup(info);
+    if (line == NULL) {
+        return;
+    }
+
+    str_p1 = strstr(line, STR_EXECUTE_BASE);
+    if (str_p1 == NULL) {
+        free(line);
+        return;
+    }
+
+    str_p1 += strlen(STR_EXECUTE_BASE);
+    str_p2  = strstr(str_p1, ",");
+    if (str_p2 == NULL) {
+        free(line);
+        return;
+    }
+    *str_p2 = '\0';
+    l_region->base_addr = strtoul(str_p1, &end_ptr, 16);
+
+    str_p1 = strstr(str_p2 + 1, STR_REGION_USED_SIZE);
+    if (str_p1 == NULL) {
+        free(line);
+        return;
+    }
+    str_p1 += strlen(STR_REGION_USED_SIZE);
+    str_p2  = strstr(str_p1, ",");
+    if (str_p2 == NULL) {
+        free(line);
+        return;
+    }
+    *str_p2 = '\0';
+    l_region->size = strtoul(str_p1, &end_ptr, 16);
+
+    str_p1 = strstr(str_p2 + 1, STR_REGION_MAX_SIZE);
+    if (str_p1 == NULL) {
+        free(line);
+        return;
+    }
+    str_p1 += strlen(STR_REGION_MAX_SIZE);
+    str_p2  = strstr(str_p1, ",");
+    if (str_p2 != NULL) {
+        *str_p2 = '\0';
+    }
+    l_region->max_size = strtoul(str_p1, &end_ptr, 16);
+
+    if (str_p2 != NULL)
+    {
+        str_p1 = strstr(str_p2 + 1, STR_COMPRESSED);
+        if (str_p1 != NULL)
+        {
+            str_p1 += strlen(STR_COMPRESSED);
+            l_region->compressed_size = strtoul(str_p1, &end_ptr, 16);
+            l_region->is_compressed = true;
+        }
+    }
+
+    free(line);
 }
 
 
@@ -2754,9 +2901,14 @@ void progress_print(struct exec_region *region,
         snprintf(size_str, sizeof(size_str), "%5.1f MB", size);
     }
 
-    double percent = (double)region->used_size * 100 / region->size;
-    if (percent > 100) {
-        percent = 100;
+    double percent = 0;
+    double bar_percent = 0;
+    if (region->size != 0) {
+        percent = (double)region->used_size * 100 / region->size;
+    }
+    bar_percent = percent;
+    if (bar_percent > 100) {
+        bar_percent = 100;
     }
 
     size_t used            = 0;
@@ -2796,7 +2948,7 @@ void progress_print(struct exec_region *region,
     }
 
     /* 先填充实际占用部分 */
-    for (; used < ((uint32_t)percent / 2); used++)
+    for (; used < ((uint32_t)bar_percent / 2); used++)
     {
         memcpy(&progress[symbol_size * used], used_symbol, symbol_size);
     }
@@ -2828,6 +2980,9 @@ void progress_print(struct exec_region *region,
         }
     }
     /* 剩下未使用部分 */
+    if (used > 50) {
+        used = 50;
+    }
     for (size_t unused = 0; unused < (50 - used); unused++){
         strncat_s(progress, sizeof(progress), UNUSE_SYMBOL, strlen(UNUSE_SYMBOL));
     }
@@ -2867,6 +3022,60 @@ void progress_print(struct exec_region *region,
         }
     }
     log_print(_log_file, "%s\n", _line_text);
+}
+
+
+/**
+ * @brief  计算 Load Region 实际占用的 Flash 加载大小
+ * @note   有 COMPRESSED 时使用压缩后大小，不能使用 Size（压缩镜像时 Size 可能包含 SDRAM 运行时跨度）
+ * @param  l_region: load region
+ * @retval Flash 加载占用字节数
+ */
+uint32_t load_region_rom_used(const struct load_region *l_region)
+{
+    if (l_region == NULL) {
+        return 0;
+    }
+    if (l_region->is_compressed) {
+        return l_region->compressed_size;
+    }
+    return l_region->size;
+}
+
+
+/**
+ * @brief  打印 Load Region 的 Flash 加载占用进度条
+ * @param  l_region:        load region
+ * @param  max_region_name: 最大的 region 名称长度
+ * @param  is_has_record:   是否有记录文件
+ * @retval None
+ */
+void load_region_print(struct load_region *l_region,
+                       size_t max_region_name,
+                       bool is_has_record)
+{
+    struct exec_region view = {0};
+    struct exec_region old_view = {0};
+
+    if (l_region == NULL || l_region->max_size == 0) {
+        return;
+    }
+
+    view.name      = l_region->name;
+    view.base_addr = l_region->base_addr;
+    view.size      = l_region->max_size;
+    view.used_size = load_region_rom_used(l_region);
+
+    if (is_has_record && l_region->old_load_region != NULL)
+    {
+        old_view.used_size = load_region_rom_used(l_region->old_load_region);
+        view.old_exec_region = &old_view;
+        progress_print(&view, max_region_name, true);
+    }
+    else
+    {
+        progress_print(&view, max_region_name, false);
+    }
 }
 
 
@@ -3288,8 +3497,14 @@ struct load_region * load_region_create(struct load_region **region_head, const 
     if ((*region)->name == NULL) {
         return NULL;
     }
-    (*region)->exec_region = NULL;
-    (*region)->next        = NULL;
+    (*region)->base_addr       = 0;
+    (*region)->size            = 0;
+    (*region)->max_size        = 0;
+    (*region)->compressed_size = 0;
+    (*region)->is_compressed   = false;
+    (*region)->old_load_region = NULL;
+    (*region)->exec_region     = NULL;
+    (*region)->next            = NULL;
 
     return (*region);
 }

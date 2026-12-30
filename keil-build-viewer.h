@@ -9,7 +9,7 @@
 #include <windows.h>
 
 #define APP_NAME                        "keil-build-viewer"
-#define APP_VERSION                     "v1.6"
+#define APP_VERSION                     "v1.7"
 
 #define MAX_DIR_HIERARCHY               32      /* 最大目录层级 */
 #define MAX_PATH_QTY                    32      /* 最大目录数量 */
@@ -51,6 +51,7 @@
 #define STR_REGION_MAX_SIZE             "Max: "
 #define STR_EXECUTE_BASE                "Base: "
 #define STR_EXECUTE_BASE_ADDR           "Exec base: "
+#define STR_COMPRESSED                  "COMPRESSED["
 #define STR_IMAGE_COMPONENT_SIZE        "Image component sizes"
 #define STR_OBJECT_NAME                 "Object Name"
 #define STR_LIBRARY_MEMBER_NAME         "Library Member Name"
@@ -180,6 +181,12 @@ struct exec_region
 struct load_region
 {
     char *name;
+    uint32_t base_addr;
+    uint32_t size;              /* map 中的 Size，压缩镜像时可能包含运行时跨度 */
+    uint32_t max_size;          /* 链接上限 Max */
+    uint32_t compressed_size;   /* COMPRESSED[...]，无压缩时为 0 */
+    bool is_compressed;
+    struct load_region *old_load_region;
     struct exec_region *exec_region;
     struct load_region *next;
 };
@@ -304,6 +311,8 @@ int                     region_info_process         (FILE *p_file,
                                                      long read_start_pos,
                                                      struct load_region **region_head,
                                                      bool is_match_memory);
+void                    load_region_parse_map_info  (struct load_region *l_region,
+                                                     const char *info);
 void                    region_zi_process           (struct exec_region **e_region,
                                                      char *text,
                                                      size_t size_pos);
@@ -339,6 +348,10 @@ void                    memory_mode2_print          (struct exec_region *e_regio
                                                      bool is_has_record);
 void                    progress_print              (struct exec_region *region,
                                                      size_t max_region_name, 
+                                                     bool is_has_record);
+uint32_t                load_region_rom_used        (const struct load_region *l_region);
+void                    load_region_print           (struct load_region *l_region,
+                                                     size_t max_region_name,
                                                      bool is_has_record);
 void                    stack_print_process         (const char *file_path);
 void                    log_write                   (FILE *p_log, 

@@ -1,4 +1,4 @@
-# keil-build-viewer v1.6
+# keil-build-viewer v1.7
 
 ## [English](./README_EN.md)
 
@@ -137,6 +137,7 @@
 | v1.5a | 2023-11-30 | Dino         | 1. 修复 object 数据溢出的问题<br>2. 修改进度条内存大小的显示策略，不再四舍五入 |
 | v1.5b | 2023-12-02 | Dino         | 1. 修复保存文件路径内存动态分配过小的问题            |
 | v1.6  | 2024-12-11 | Dino         | 1. 【修复】有多个 region 时导致显示回车多行的问题<br>2. 【修复】Execution Region 被错误识别的问题<br>3. 【修复】当 Execution Region 在其他 Loard Region 中使用会重复显示的问题<br>4. 【修改】将未使用的 memory 放在同一分类显示<br>5. 【修改】若 Execution Region Size 为 UINT32_MAX 时，则修改为对应 memory 的 Size |
+| v1.7  | 2026-12-30 | local        | 1. 解析 Load Region 的 Base/Size/Max/COMPRESSED<br>2. 编译后显示 LR_IROM1 实际 Flash 加载占用；有 COMPRESSED 时按压缩后大小计算 |
 
 
 ## 参与贡献

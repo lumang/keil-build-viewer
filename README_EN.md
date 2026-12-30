@@ -1,4 +1,4 @@
-# keil-build-viewer v1.6
+# keil-build-viewer v1.7
 
 ![demo](images/main.png)
 
@@ -131,3 +131,4 @@ This is a keil compilation information display enhancement tool that supports th
 | v1.5a | 2023-11-30 | Dino | 1. Fix object data overflow problem<br>2. Change the display strategy of progress bar memory size, no longer round up |
 | v1.5b | 2023-12-02 | Dino | 1. Fix save file path memory dynamic allocation is too small |
 | v1.6  | 2024-12-11 | Dino | 1. [Fix] Problem with multiple regions causing multiple lines to be displayed<br>2. [Fix] Problem of Execution Region being recognized incorrectly.<br>3. [Fix] Problem of duplicate display when Execution Region is used in other Loard Region.<br>4. [Modified] Display unused memory in the same category.<br>5. [Modified] If the Execution Region Size is UINT32_MAX, it will be changed to the size of the corresponding memory. |
+| v1.7  | 2026-12-30 | local | 1. Parse Load Region Base/Size/Max/COMPRESSED<br>2. Display LR_IROM1 Flash load usage after build; when COMPRESSED is present, use the compressed size |
